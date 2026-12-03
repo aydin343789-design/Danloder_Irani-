@@ -1,0 +1,242 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Pal, fa, subscribeJob } from '../theme';
+import { IconName } from '../components/Icons';
+import {
+  GradientButton,
+  MediaOutputBar,
+  PreviewCard,
+  ProgressState,
+  ReadyFile,
+  ScreenHeader,
+  Segmented,
+  StatusView,
+  UrlField,
+} from '../components/StudioUi';
+
+export interface PlatformConfig {
+  id: string;
+  title: string;
+  subtitle: string;
+  hint: string;
+  icon: IconName;
+  colors: readonly [string, string];
+  accent: string;
+  hosts: string[];
+  options: string[];
+  heights: number[];
+  wrongLinkMessage: string;
+}
+
+const CANCEL_COLORS = ['#E5484D', '#B8324A'] as const;
+
+export const PlatformScreen: React.FC<{
+  cfg: PlatformConfig;
+  sharedUrl?: string;
+}> = ({ cfg, sharedUrl }) => {
+  const [url, setUrl] = useState('');
+  const [selectedOpt, setSelectedOpt] = useState(0);
+  const [working, setWorking] = useState(false);
+  const [previewTitle, setPreviewTitle] = useState('پیش‌نمایش');
+  const [previewMeta, setPreviewMeta] = useState(
+    'عنوان، تصویر و مدت ویدیو پس از بررسی لینک اینجا نمایش داده می‌شود.'
+  );
+  const [coverUrl, setCoverUrl] = useState<string | undefined>(undefined);
+  const [previewFilled, setPreviewFilled] = useState(false);
+  const [progress, setProgress] = useState<ProgressState>({ mode: 'idle', value: 0 });
+  const [tone, setTone] = useState<'info' | 'good' | 'bad'>('info');
+  const [statusMsg, setStatusMsg] = useState('لینک را بچسبانید، کیفیت را انتخاب کنید و دانلود را بزنید.');
+  const [readyFile, setReadyFile] = useState<ReadyFile | null>(null);
+  const [openPlayer, setOpenPlayer] = useState(false);
+
+  const activeJobRef = useRef('');
+  const unsubRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (sharedUrl) setUrl(sharedUrl);
+  }, [sharedUrl]);
+
+  useEffect(() => {
+    return () => {
+      unsubRef.current?.();
+    };
+  }, []);
+
+  const updateEngine = async () => {
+    if (working) return;
+    setProgress({ mode: 'indeterminate', value: 0 });
+    setTone('info');
+    setStatusMsg('در حال به‌روزرسانی موتور دانلود…');
+    try {
+      const resp = await fetch('/api/engine/update', { method: 'POST' });
+      const data = (await resp.json()) as { message?: string };
+      setProgress({ mode: 'idle', value: 0 });
+      setStatusMsg(data.message || 'موتور دانلود آماده است.');
+    } catch {
+      setProgress({ mode: 'idle', value: 0 });
+      setStatusMsg('بررسی موتور ناموفق بود.');
+    }
+  };
+
+  const startOrCancel = async () => {
+    if (working) {
+      const pid = activeJobRef.current;
+      setTone('info');
+      setStatusMsg('در حال لغو…');
+      if (pid) {
+        fetch('/api/media/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ processId: pid }),
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    const height = cfg.heights[selectedOpt] ?? 1080;
+    unsubRef.current?.();
+    setWorking(true);
+    setReadyFile(null);
+    setOpenPlayer(false);
+    setProgress({ mode: 'indeterminate', value: 0 });
+    setTone('info');
+    setStatusMsg('در حال بررسی لینک…');
+
+    try {
+      const resp = await fetch('/api/media/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url,
+          height,
+          hosts: cfg.hosts,
+          wrongLinkMessage: cfg.wrongLinkMessage,
+        }),
+      });
+      const data = (await resp.json()) as { jobId?: string; error?: string };
+      if (!resp.ok || !data.jobId) {
+        setProgress({ mode: 'idle', value: 0 });
+        setTone('bad');
+        setStatusMsg(data.error || cfg.wrongLinkMessage);
+        setWorking(false);
+        return;
+      }
+
+      activeJobRef.current = data.jobId;
+      unsubRef.current = subscribeJob(data.jobId, (ev) => {
+        if (ev.type === 'preview') {
+          setPreviewTitle(ev.title || 'video');
+          setPreviewMeta(ev.meta || '');
+          setCoverUrl(ev.thumbnail || undefined);
+          setPreviewFilled(true);
+          setTone('info');
+          setStatusMsg('در حال دانلود…');
+        } else if (ev.type === 'progress') {
+          const p = ev.progress ?? -1;
+          if (p < 0) {
+            setProgress({ mode: 'indeterminate', value: 0 });
+            setTone('info');
+            setStatusMsg(ev.message || 'در حال پردازش…');
+          } else {
+            setProgress({ mode: 'determinate', value: p });
+            const pct = fa(String(Math.floor(p * 100)));
+            setTone('info');
+            setStatusMsg(`در حال دانلود… ${pct}٪`);
+          }
+        } else if (ev.type === 'done' && ev.fileId && ev.fileName) {
+          setProgress({ mode: 'determinate', value: 1 });
+          setTone('good');
+          setStatusMsg(`آمادهٔ ذخیره و پخش: ${ev.fileName}\nبرای پخش روی کارت یا دکمهٔ پایین بزنید.`);
+          setReadyFile({
+            fileId: ev.fileId,
+            fileName: ev.fileName,
+            mimeType: ev.mimeType || 'video/mp4',
+          });
+          activeJobRef.current = '';
+          setWorking(false);
+        } else if (ev.type === 'error') {
+          setProgress({ mode: 'idle', value: 0 });
+          const msg = ev.message || 'خطای ناشناخته';
+          setTone(msg === 'دانلود لغو شد.' ? 'info' : 'bad');
+          setStatusMsg(msg);
+          activeJobRef.current = '';
+          setWorking(false);
+        }
+      });
+    } catch {
+      setProgress({ mode: 'idle', value: 0 });
+      setTone('bad');
+      setStatusMsg('اتصال به سرور برقرار نشد.');
+      setWorking(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col px-[18px] pt-3.5 pb-4">
+      <ScreenHeader
+        icon={cfg.icon}
+        colors={cfg.colors}
+        title={cfg.title}
+        subtitle={cfg.subtitle}
+        onAction={updateEngine}
+      />
+
+      <div className="mt-5">
+        <UrlField
+          value={url}
+          hint={cfg.hint}
+          accent={cfg.accent}
+          disabled={working}
+          onChange={setUrl}
+          onSubmit={startOrCancel}
+        />
+      </div>
+
+      <div className="mt-3">
+        <Segmented
+          labels={cfg.options}
+          selected={selectedOpt}
+          colors={cfg.colors}
+          disabled={working}
+          onChange={setSelectedOpt}
+        />
+      </div>
+
+      <div className="mt-3">
+        <GradientButton
+          colors={working ? CANCEL_COLORS : cfg.colors}
+          icon={working ? 'stop' : 'download'}
+          label={working ? 'لغو' : 'دانلود'}
+          onClick={startOrCancel}
+        />
+      </div>
+
+      <div className="mt-[18px]">
+        <PreviewCard
+          icon={cfg.icon}
+          accent={cfg.accent}
+          title={previewTitle}
+          meta={previewMeta}
+          coverUrl={coverUrl}
+          filled={previewFilled}
+          clickable={Boolean(readyFile)}
+          onClick={() => readyFile && setOpenPlayer((v) => !v)}
+        />
+      </div>
+
+      <div className="mt-4">
+        <StatusView progress={progress} colors={cfg.colors} tone={tone} message={statusMsg} />
+      </div>
+
+      {readyFile && (
+        <div className="mt-4">
+          <MediaOutputBar
+            file={readyFile}
+            accent={cfg.accent}
+            openPlayback={openPlayer}
+            onTogglePlayback={() => setOpenPlayer((v) => !v)}
+          />
+        </div>
+      )}
+    </div>
+  );
+};

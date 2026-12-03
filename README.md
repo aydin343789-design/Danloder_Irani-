@@ -1,11 +1,18 @@
-<div align="center">
+# Suno Studio
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+اپلیکیشن وب (React + Express + FFmpeg) برای دانلود و تبدیل:
 
-  <h1>Built with AI Studio</h2>
+| بخش | کار |
+|---|---|
+| Suno | دانلود آهنگ از لینک عمومی (MP3) با پشتیبانی از استریم‌های رمزشده |
+| یوتیوب | ویدیو (1080/720) یا فقط صدا MP3 |
+| اینستاگرام | ریلز و ویدیوهای عمومی |
+| فیسبوک | ویدیوهای عمومی |
+| مبدل MP3 | WAV / هر صدا یا ویدیو ← MP3 (۱۲۸/۱۹۲/۳۲۰) |
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## اجرا
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+```bash
+npm install
+npm run dev
+```
