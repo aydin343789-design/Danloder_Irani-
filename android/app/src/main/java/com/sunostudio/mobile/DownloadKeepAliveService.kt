@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.IBinder
 
 class DownloadKeepAliveService : Service() {
+    @Suppress("DEPRECATION")
     override fun onCreate() {
         super.onCreate()
         val manager = getSystemService(NotificationManager::class.java)
@@ -20,7 +21,6 @@ class DownloadKeepAliveService : Service() {
         val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
-            @Suppress("DEPRECATION")
             Notification.Builder(this)
         }.setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Suno Studio")
