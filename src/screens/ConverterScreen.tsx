@@ -1,14 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-declare global {
-  interface Window {
-    AndroidDownloader?: {
-      convertBase64: (data: string, fileName: string, bitrate: number) => void;
-      cancel: () => void;
-    };
-    __onNativeDownloadEvent?: (payload: string) => void;
-  }
-}
 import { Pal, fa, humanSize, subscribeJob } from '../theme';
 import {
   GradientButton,
