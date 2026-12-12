@@ -218,7 +218,9 @@ class MainActivity : Activity() {
                 } catch (e: Exception) {
                     sendEvent("error", message = e.message ?: "تبدیل MP3 ناموفق بود.")
                 } finally {
+                    activeFfmpegProcess = null
                     activeProcess = ""
+                    stopKeepAlive()
                 }
             }
         }
