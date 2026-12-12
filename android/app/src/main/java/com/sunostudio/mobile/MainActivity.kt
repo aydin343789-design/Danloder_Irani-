@@ -109,7 +109,7 @@ class MainActivity : Activity() {
 
     inner class AndroidBridge {
         @JavascriptInterface
-        fun download(url: String, height: Int, platform: String) {
+        fun download(url: String, height: Int, platform: String, cookies: String) {
             if (activeProcess.isNotEmpty()) {
                 sendEvent("error", message = "یک دانلود دیگر در حال اجراست.")
                 return
@@ -138,6 +138,8 @@ class MainActivity : Activity() {
                     val request = YoutubeDLRequest(url)
                     request.addOption("--no-mtime")
                     request.addOption("--no-playlist")
+                    val cookieFile = if (cookies.isNotBlank()) File(cacheDir, "\${processId}.cookies").apply { writeText(cookies) } else null
+                    cookieFile?.let { request.addOption("--cookies", it.absolutePath) }
                     request.addOption("--newline")
                     if (height == 0) {
                         request.addOption("-f", "bestaudio/best")
@@ -157,6 +159,7 @@ class MainActivity : Activity() {
                         ?.filter { it.isFile && it.name !in before }
                         ?.maxByOrNull { it.lastModified() }
                         ?: throw IllegalStateException("فایل خروجی پیدا نشد.")
+                    cookieFile?.delete()
                     val savedName = copyToPublicDownloads(output)
                     sendEvent("done", message = "دانلود کامل شد؛ فایل در پوشهٔ Download/Suno Studio ذخیره شد.", fileName = savedName)
                 } catch (e: Exception) {
