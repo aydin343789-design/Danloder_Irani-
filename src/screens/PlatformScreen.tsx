@@ -5,7 +5,9 @@ declare global {
     AndroidDownloader?: {
       download: (url: string, height: number, platform: string) => void;
       cancel: () => void;
+      openDownloads: () => void;
     };
+    __onNativeDownloadEvent?: (payload: string) => void;
     __onNativeDownloadEvent?: (payload: string) => void;
   }
 }
@@ -79,8 +81,41 @@ export const PlatformScreen: React.FC<{
   useEffect(() => {
     return () => {
       unsubRef.current?.();
+      if (window.__onNativeDownloadEvent) window.__onNativeDownloadEvent = undefined;
     };
   }, []);
+
+  useEffect(() => {
+    if (!window.AndroidDownloader) return;
+    window.__onNativeDownloadEvent = (payload: string) => {
+      let ev: { type?: string; progress?: number; message?: string; fileName?: string };
+      try { ev = JSON.parse(payload); } catch { return; }
+      if (ev.type === 'progress') {
+        const p = ev.progress ?? -1;
+        setProgress(p < 0 ? { mode: 'indeterminate', value: 0 } : { mode: 'determinate', value: Math.min(1, p) });
+        setTone('info');
+        setStatusMsg(ev.message || 'در حال دانلود مستقیم روی گوشی…');
+      } else if (ev.type === 'done') {
+        setProgress({ mode: 'determinate', value: 1 });
+        setTone('good');
+        setStatusMsg((ev.message || 'دانلود کامل شد.') + (ev.fileName ? `\n${ev.fileName}` : ''));
+        setPreviewTitle(ev.fileName || 'دانلود کامل شد');
+        setPreviewMeta('فایل در پوشهٔ Download/Suno Studio ذخیره شده است.');
+        setPreviewFilled(true);
+        setWorking(false);
+        activeJobRef.current = '';
+      } else if (ev.type === 'error') {
+        setProgress({ mode: 'idle', value: 0 });
+        setTone('bad');
+        setStatusMsg(ev.message || 'دانلود ناموفق بود.');
+        setWorking(false);
+        activeJobRef.current = '';
+      }
+    };
+    return () => { window.__onNativeDownloadEvent = undefined; };
+  }, []);
+
+
 
   const saveCookies = (next: string) => {
     setCookies(next);
@@ -113,6 +148,10 @@ export const PlatformScreen: React.FC<{
       const pid = activeJobRef.current;
       setTone('info');
       setStatusMsg('در حال لغو…');
+      if (pid === 'native' && window.AndroidDownloader) {
+        window.AndroidDownloader.cancel();
+        return;
+      }
       if (pid) {
         fetch('/api/media/cancel', {
           method: 'POST',
@@ -134,6 +173,11 @@ export const PlatformScreen: React.FC<{
     setStatusMsg('در حال بررسی لینک…');
 
     try {
+      if (window.AndroidDownloader) {
+        activeJobRef.current = 'native';
+        window.AndroidDownloader.download(url, height, cfg.id);
+        return;
+      }
       const resp = await fetch('/api/media/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -263,7 +307,7 @@ export const PlatformScreen: React.FC<{
         <StatusView progress={progress} colors={cfg.colors} tone={tone} message={statusMsg} />
       </div>
 
-      {(cookieHint || cookies.trim() || showCookieBox) && (
+      {!window.AndroidDownloader && (cookieHint || cookies.trim() || showCookieBox) && (
         <div className="mt-3">
           <button
             type="button"
