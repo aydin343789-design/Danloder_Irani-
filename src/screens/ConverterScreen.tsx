@@ -27,10 +27,13 @@ export const ConverterScreen: React.FC = () => {
 
   const inputRef = useRef<HTMLInputElement>(null);
   const unsubRef = useRef<(() => void) | null>(null);
+  const nativeConversionRef = useRef(false);
 
   useEffect(() => {
     if (window.AndroidDownloader) {
-      window.__onNativeDownloadEvent = (payload: string) => {
+      const handleNativeEvent = (event: Event) => {
+        if (!nativeConversionRef.current) return;
+        const payload = (event as CustomEvent<string>).detail;
         let ev: { type?: string; progress?: number; message?: string; fileName?: string };
         try { ev = JSON.parse(payload); } catch { return; }
         if (ev.type === 'progress') {
@@ -42,19 +45,20 @@ export const ConverterScreen: React.FC = () => {
           setProgress({ mode: 'determinate', value: 1 });
           setTone('good');
           setStatusMsg((ev.message || 'تبدیل کامل شد.') + (ev.fileName ? `\n${ev.fileName}` : ''));
+          nativeConversionRef.current = false;
           setWorking(false);
         } else if (ev.type === 'error') {
           setProgress({ mode: 'idle', value: 0 });
           setTone('bad');
           setStatusMsg(ev.message || 'تبدیل ناموفق بود.');
+          nativeConversionRef.current = false;
           setWorking(false);
         }
       };
+      window.addEventListener('suno-native-download', handleNativeEvent);
+      return () => window.removeEventListener('suno-native-download', handleNativeEvent);
     }
-    return () => {
-      unsubRef.current?.();
-      if (window.__onNativeDownloadEvent) window.__onNativeDownloadEvent = undefined;
-    };
+    return () => { unsubRef.current?.(); };
   }, []);
 
   const choose = () => {
@@ -92,10 +96,12 @@ export const ConverterScreen: React.FC = () => {
     setStatusMsg('در حال شروع…');
 
     if (window.AndroidDownloader) {
+      nativeConversionRef.current = true;
       const reader = new FileReader();
       reader.onerror = () => {
         setTone('bad');
         setStatusMsg('خواندن فایل انتخاب‌شده ناموفق بود.');
+        nativeConversionRef.current = false;
         setWorking(false);
       };
       reader.onload = () => {
