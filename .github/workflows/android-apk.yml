@@ -6,6 +6,8 @@ on:
     branches: [ feature/android-local-download-engine ]
     paths:
       - 'android/**'
+      - 'src/screens/PlatformScreen.tsx'
+      - 'src/screens/ConverterScreen.tsx'
       - '.github/workflows/android-apk.yml'
 
 jobs:
