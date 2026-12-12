@@ -6,8 +6,8 @@ declare global {
       download: (url: string, height: number, platform: string) => void;
       cancel: () => void;
       openDownloads: () => void;
+      convertBase64: (data: string, fileName: string, bitrate: number) => void;
     };
-    __onNativeDownloadEvent?: (payload: string) => void;
     __onNativeDownloadEvent?: (payload: string) => void;
   }
 }
