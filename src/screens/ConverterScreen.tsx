@@ -1,4 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
+
+declare global {
+  interface Window {
+    AndroidDownloader?: {
+      convertBase64: (data: string, fileName: string, bitrate: number) => void;
+      cancel: () => void;
+    };
+    __onNativeDownloadEvent?: (payload: string) => void;
+  }
+}
 import { Pal, fa, humanSize, subscribeJob } from '../theme';
 import {
   GradientButton,
@@ -28,8 +38,31 @@ export const ConverterScreen: React.FC = () => {
   const unsubRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    if (window.AndroidDownloader) {
+      window.__onNativeDownloadEvent = (payload: string) => {
+        let ev: { type?: string; progress?: number; message?: string; fileName?: string };
+        try { ev = JSON.parse(payload); } catch { return; }
+        if (ev.type === 'progress') {
+          const p = ev.progress ?? -1;
+          setProgress(p < 0 ? { mode: 'indeterminate', value: 0 } : { mode: 'determinate', value: Math.min(1, p) });
+          setTone('info');
+          setStatusMsg(ev.message || 'در حال تبدیل روی گوشی…');
+        } else if (ev.type === 'done') {
+          setProgress({ mode: 'determinate', value: 1 });
+          setTone('good');
+          setStatusMsg((ev.message || 'تبدیل کامل شد.') + (ev.fileName ? `\n${ev.fileName}` : ''));
+          setWorking(false);
+        } else if (ev.type === 'error') {
+          setProgress({ mode: 'idle', value: 0 });
+          setTone('bad');
+          setStatusMsg(ev.message || 'تبدیل ناموفق بود.');
+          setWorking(false);
+        }
+      };
+    }
     return () => {
       unsubRef.current?.();
+      if (window.__onNativeDownloadEvent) window.__onNativeDownloadEvent = undefined;
     };
   }, []);
 
@@ -66,6 +99,29 @@ export const ConverterScreen: React.FC = () => {
     setProgress({ mode: 'indeterminate', value: 0 });
     setTone('info');
     setStatusMsg('در حال شروع…');
+
+    if (window.AndroidDownloader) {
+      const reader = new FileReader();
+      reader.onerror = () => {
+        setTone('bad');
+        setStatusMsg('خواندن فایل انتخاب‌شده ناموفق بود.');
+        setWorking(false);
+      };
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        const comma = dataUrl.indexOf(',');
+        if (comma < 0) {
+          setTone('bad');
+          setStatusMsg('فایل انتخاب‌شده قابل خواندن نیست.');
+          setWorking(false);
+          return;
+        }
+        window.AndroidDownloader?.convertBase64(dataUrl.slice(comma + 1), file.name, kbps);
+      };
+      reader.readAsDataURL(file);
+      setStatusMsg('در حال آماده‌سازی فایل برای تبدیل محلی…');
+      return;
+    }
 
     const form = new FormData();
     form.append('file', file);
