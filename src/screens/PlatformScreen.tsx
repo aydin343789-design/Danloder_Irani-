@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 declare global {
   interface Window {
     AndroidDownloader?: {
-      download: (url: string, height: number, platform: string) => void;
+      download: (url: string, height: number, platform: string, cookies: string) => void;
       cancel: () => void;
       openDownloads: () => void;
       convertBase64: (data: string, fileName: string, bitrate: number) => void;
@@ -175,7 +175,7 @@ export const PlatformScreen: React.FC<{
     try {
       if (window.AndroidDownloader) {
         activeJobRef.current = 'native';
-        window.AndroidDownloader.download(url, height, cfg.id);
+        window.AndroidDownloader.download(url, height, cfg.id, cookies.trim());
         return;
       }
       const resp = await fetch('/api/media/start', {
@@ -307,7 +307,7 @@ export const PlatformScreen: React.FC<{
         <StatusView progress={progress} colors={cfg.colors} tone={tone} message={statusMsg} />
       </div>
 
-      {!window.AndroidDownloader && (cookieHint || cookies.trim() || showCookieBox) && (
+      {(cookieHint || cookies.trim() || showCookieBox) && (
         <div className="mt-3">
           <button
             type="button"
@@ -329,7 +329,7 @@ export const PlatformScreen: React.FC<{
             >
               <p className="text-[11px] leading-relaxed" style={{ color: Pal.MUTED }}>
                 اگر سایت روی سرور ابر خطای ضدربات یا ورود به حساب داد، متن فایل Netscape cookies.txt
-                مرورگر را اینجا بچسبانید (فقط روی مرورگر شما ذخیره می‌شود):
+                مرورگر را اینجا بچسبانید (روی همین دستگاه ذخیره می‌شود):
               </p>
               <textarea
                 dir="ltr"
