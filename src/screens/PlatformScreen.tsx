@@ -1,4 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
+
+declare global {
+  interface Window {
+    AndroidDownloader?: {
+      download: (url: string, height: number, platform: string) => void;
+      cancel: () => void;
+    };
+    __onNativeDownloadEvent?: (payload: string) => void;
+  }
+}
 import { Pal, fa, subscribeJob } from '../theme';
 import { IconName } from '../components/Icons';
 import {
