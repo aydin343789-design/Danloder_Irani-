@@ -65,7 +65,7 @@ class MainActivity : Activity() {
         setContentView(webView)
         try {
             YoutubeDL.getInstance().init(this)
-            FFmpeg.getInstance().init(this)
+            FFmpeg.init(this)
         } catch (e: Exception) {
             sendEvent("error", message = "راه‌اندازی موتور دانلود ناموفق بود: ${e.message ?: "خطای ناشناخته"}")
         }
