@@ -79,15 +79,14 @@ export const PlatformScreen: React.FC<{
   }, [sharedUrl]);
 
   useEffect(() => {
-    return () => {
-      unsubRef.current?.();
-      if (window.__onNativeDownloadEvent) window.__onNativeDownloadEvent = undefined;
-    };
+    return () => { unsubRef.current?.(); };
   }, []);
 
   useEffect(() => {
     if (!window.AndroidDownloader) return;
-    window.__onNativeDownloadEvent = (payload: string) => {
+    const handleNativeEvent = (event: Event) => {
+      if (activeJobRef.current !== 'native') return;
+      const payload = (event as CustomEvent<string>).detail;
       let ev: { type?: string; progress?: number; message?: string; fileName?: string };
       try { ev = JSON.parse(payload); } catch { return; }
       if (ev.type === 'progress') {
@@ -112,7 +111,8 @@ export const PlatformScreen: React.FC<{
         activeJobRef.current = '';
       }
     };
-    return () => { window.__onNativeDownloadEvent = undefined; };
+    window.addEventListener('suno-native-download', handleNativeEvent);
+    return () => window.removeEventListener('suno-native-download', handleNativeEvent);
   }, []);
 
 
