@@ -213,7 +213,7 @@ export const PlatformScreen: React.FC<{
         colors={cfg.colors}
         title={cfg.title}
         subtitle={cfg.subtitle}
-        onAction={updateEngine}
+        onAction={window.AndroidDownloader ? undefined : updateEngine}
       />
 
       <div className="mt-5">
