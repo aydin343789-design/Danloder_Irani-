@@ -4,7 +4,7 @@ import path from 'node:path';
 import { TEMP_DIR } from './utils.ts';
 
 export const YTDLP_PATH = path.join(TEMP_DIR, 'yt-dlp');
-const YTDLP_RELEASE_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp';
+const YTDLP_RELEASE_URL = 'https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp';
 
 let initPromise: Promise<string> | null = null;
 
@@ -63,7 +63,7 @@ export async function updateYtdlp(): Promise<string> {
   try {
     const bin = await ensureYtdlp();
     const out = await new Promise<string>((resolve, reject) => {
-      const proc = spawn('python3', [bin, '-U'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      const proc = spawn('python3', [bin, '--update-to', 'nightly'], { stdio: ['ignore', 'pipe', 'pipe'] });
       let text = '';
       proc.stdout.on('data', (c: Buffer) => {
         text += c.toString('utf8');

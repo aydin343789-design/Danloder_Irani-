@@ -40,8 +40,6 @@ let goodAttempt: Attempt | null = null;
 
 const DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
-const MOBILE_UA =
-  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
 
 function isYoutube(url: string): boolean {
   const h = hostOf(url);
@@ -52,29 +50,85 @@ function isInstagram(url: string): boolean {
   return hostMatches(hostOf(url), ['instagram.com', 'instagr.am']);
 }
 
-export async function resolveRedirect(url: string): Promise<string> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
+function unwrapFacebookTarget(candidateUrl: string): string | null {
   try {
-    const resp = await fetch(url, {
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        'User-Agent': MOBILE_UA,
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-    });
-    const finalUrl = resp.url || url;
-    const bad = finalUrl.includes('login') || finalUrl.includes('checkpoint');
-    return resp.ok && !bad ? finalUrl : url;
+    const parsed = new URL(candidateUrl, 'https://www.facebook.com');
+    if (parsed.pathname.includes('/login')) {
+      const nextParam = parsed.searchParams.get('next');
+      if (nextParam) {
+        const inner = new URL(nextParam, 'https://www.facebook.com');
+        inner.searchParams.delete('rdid');
+        inner.searchParams.delete('share_url');
+        return inner.toString();
+      }
+      return null;
+    }
+    if (!parsed.pathname.includes('/checkpoint')) {
+      return parsed.toString();
+    }
   } catch {
-    return url;
-  } finally {
-    clearTimeout(timer);
+    // ignore
+  }
+  return null;
+}
+
+export async function resolveRedirect(url: string): Promise<string> {
+  const userAgents = [
+    'facebookexternalhit/1.1',
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
+  ];
+  for (const ua of userAgents) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const resp = await fetch(url, {
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': ua,
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      });
+      const finalUrl = resp.url || url;
+      const unwrapped = unwrapFacebookTarget(finalUrl);
+      if (unwrapped && unwrapped !== url) {
+        return unwrapped;
+      }
+      const html = await resp.text();
+      const refreshMatch = html.match(/http-equiv=["']refresh["'][^>]*content=["']\d+;\s*URL=([^"']+)["']/i);
+      if (refreshMatch && refreshMatch[1]) {
+        const decoded = refreshMatch[1].replace(/&amp;/g, '&');
+        const fromMeta = unwrapFacebookTarget(decoded);
+        if (fromMeta) return fromMeta;
+      }
+    } catch {
+      // try next UA
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return url;
+}
+
+function writeTempCookies(url: string, cookiesText?: string): string | null {
+  const raw = (cookiesText && cookiesText.trim()) || (isYoutube(url) ? (process.env.YOUTUBE_COOKIES || '').trim() : '');
+  if (!raw) return null;
+  fs.mkdirSync(TEMP_DIR, { recursive: true });
+  const filePath = path.join(TEMP_DIR, `cookies_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.txt`);
+  fs.writeFileSync(filePath, raw, 'utf8');
+  return filePath;
+}
+
+function removeTempCookies(filePath: string | null): void {
+  if (!filePath) return;
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {
+    // ignore
   }
 }
 
-function commonArgs(a: Attempt): string[] {
+function commonArgs(a: Attempt, cookieFile: string | null): string[] {
   const args = [
     '--no-playlist',
     '--no-mtime',
@@ -89,6 +143,9 @@ function commonArgs(a: Attempt): string[] {
     '--js-runtimes',
     'node',
   ];
+  if (cookieFile) {
+    args.push('--cookies', cookieFile);
+  }
   if (a.ejs) {
     args.push('--remote-components', 'ejs:github');
   }
@@ -251,11 +308,12 @@ async function fetchInstagramEmbedFallback(url: string): Promise<MediaInfo | nul
   }
 }
 
-export async function fetchMediaInfo(url: string, signal?: AbortSignal): Promise<MediaInfo> {
+export async function fetchMediaInfo(url: string, signal?: AbortSignal, cookiesText?: string): Promise<MediaInfo> {
   const binPath = await ensureYtdlp();
+  const cookieFile = writeTempCookies(url, cookiesText);
   try {
     return await withAttempts(url, signal, async (a) => {
-      const args = [...commonArgs(a), '--dump-single-json', '--skip-download', url];
+      const args = [...commonArgs(a, cookieFile), '--dump-single-json', '--skip-download', url];
       const { stdout } = await execYtdlp(binPath, args, undefined, signal);
       const start = stdout.indexOf('{');
       if (start < 0) throw new Error('پاسخ اطلاعات ویدیو خالی بود (empty).');
@@ -279,6 +337,8 @@ export async function fetchMediaInfo(url: string, signal?: AbortSignal): Promise
       if (fallback) return fallback;
     }
     throw err;
+  } finally {
+    removeTempCookies(cookieFile);
   }
 }
 
@@ -337,7 +397,8 @@ export async function downloadMedia(
   heightLimit: number,
   audioOnly: boolean,
   onProgress: (frac: number, stage: 'downloading' | 'processing') => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  cookiesText?: string
 ): Promise<StoredFile> {
   if (info.videoUrl) {
     const stamp = Date.now();
@@ -369,83 +430,89 @@ export async function downloadMedia(
 
   const binPath = await ensureYtdlp();
   const h = heightLimit > 0 ? heightLimit : 100000;
+  const cookieFile = writeTempCookies(url, cookiesText);
 
-  return withAttempts(url, signal, async (a) => {
-    const dir = path.join(TEMP_DIR, `dl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
-    fs.mkdirSync(dir, { recursive: true });
-    try {
-      const args = [
-        ...commonArgs(a),
-        '-o',
-        path.join(dir, '%(title).80s.%(ext)s'),
-        '-N',
-        '4',
-        '--newline',
-      ];
-      if (audioOnly) {
-        args.push('-f', 'ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', '0');
-      } else {
-        args.push(
-          '-f',
-          `bv*[height<=${h}][ext=mp4]+ba[ext=m4a]/b[height<=${h}][ext=mp4]/bv*[height<=${h}]+ba/b[height<=${h}]/b`,
-          '--merge-output-format',
-          'mp4'
-        );
-      }
-      args.push(url);
-
-      let lastPct = -1;
-      await execYtdlp(
-        binPath,
-        args,
-        (line) => {
-          if (
-            line.includes('[Merger]') ||
-            line.includes('[ExtractAudio]') ||
-            line.includes('[VideoConvertor]') ||
-            line.includes('[Fixup')
-          ) {
-            onProgress(-1, 'processing');
-            return;
-          }
-          const m = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
-          if (m) {
-            const pctVal = parseFloat(m[1]);
-            const pctInt = Math.floor(pctVal);
-            if (pctInt !== lastPct && Number.isFinite(pctVal)) {
-              lastPct = pctInt;
-              onProgress(Math.max(0, Math.min(1, pctVal / 100)), 'downloading');
-            }
-          }
-        },
-        signal
-      );
-
-      const files = fs
-        .readdirSync(dir)
-        .map((name) => path.join(dir, name))
-        .filter((full) => {
-          const st = fs.statSync(full);
-          const ext = path.extname(full).slice(1).toLowerCase();
-          return st.isFile() && st.size > 0 && VALID_EXTS.has(ext);
-        })
-        .sort((x, y) => fs.statSync(y).size - fs.statSync(x).size);
-
-      if (files.length === 0) {
-        throw new Error('فایل خروجی ساخته نشد (empty).');
-      }
-
-      const chosen = files[0];
-      const ext = path.extname(chosen).slice(1).toLowerCase();
-      const base = path.basename(chosen, path.extname(chosen));
-      const finalName = `${safeName(base, safeName(info.title, 'download'))}.${ext}`;
-      return registerOutputFile(chosen, finalName);
-    } finally {
+  try {
+    return await withAttempts(url, signal, async (a) => {
+      const dir = path.join(TEMP_DIR, `dl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+      fs.mkdirSync(dir, { recursive: true });
       try {
-        fs.rmSync(dir, { recursive: true, force: true });
-      } catch {
-        // ignore
+        const args = [
+          ...commonArgs(a, cookieFile),
+          '-o',
+          path.join(dir, '%(title).80s.%(ext)s'),
+          '--newline',
+        ];
+        if (!isYoutube(url)) {
+          args.push('-N', '4');
+        }
+        if (audioOnly) {
+          args.push('-f', 'ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', '0');
+        } else {
+          args.push(
+            '-f',
+            `bv*[height<=${h}][ext=mp4]+ba[ext=m4a]/b[height<=${h}][ext=mp4]/bv*[height<=${h}]+ba/b[height<=${h}]/b`,
+            '--merge-output-format',
+            'mp4'
+          );
+        }
+        args.push(url);
+
+        let lastPct = -1;
+        await execYtdlp(
+          binPath,
+          args,
+          (line) => {
+            if (
+              line.includes('[Merger]') ||
+              line.includes('[ExtractAudio]') ||
+              line.includes('[VideoConvertor]') ||
+              line.includes('[Fixup')
+            ) {
+              onProgress(-1, 'processing');
+              return;
+            }
+            const m = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
+            if (m) {
+              const pctVal = parseFloat(m[1]);
+              const pctInt = Math.floor(pctVal);
+              if (pctInt !== lastPct && Number.isFinite(pctVal)) {
+                lastPct = pctInt;
+                onProgress(Math.max(0, Math.min(1, pctVal / 100)), 'downloading');
+              }
+            }
+          },
+          signal
+        );
+
+        const files = fs
+          .readdirSync(dir)
+          .map((name) => path.join(dir, name))
+          .filter((full) => {
+            const st = fs.statSync(full);
+            const ext = path.extname(full).slice(1).toLowerCase();
+            return st.isFile() && st.size > 0 && VALID_EXTS.has(ext);
+          })
+          .sort((x, y) => fs.statSync(y).size - fs.statSync(x).size);
+
+        if (files.length === 0) {
+          throw new Error('فایل خروجی ساخته نشد (empty).');
+        }
+
+        const chosen = files[0];
+        const ext = path.extname(chosen).slice(1).toLowerCase();
+        const base = path.basename(chosen, path.extname(chosen));
+        const finalName = `${safeName(base, safeName(info.title, 'download'))}.${ext}`;
+        return registerOutputFile(chosen, finalName);
+      } finally {
+        try {
+          fs.rmSync(dir, { recursive: true, force: true });
+        } catch {
+          // ignore
+        }
       }
-    }
-  });
+    });
+  } finally {
+    removeTempCookies(cookieFile);
+  }
 }

@@ -33,6 +33,7 @@ export const PlatformScreen: React.FC<{
   cfg: PlatformConfig;
   sharedUrl?: string;
 }> = ({ cfg, sharedUrl }) => {
+  const cookieKey = `sunostudio_cookies_${cfg.id}`;
   const [url, setUrl] = useState('');
   const [selectedOpt, setSelectedOpt] = useState(0);
   const [working, setWorking] = useState(false);
@@ -48,6 +49,16 @@ export const PlatformScreen: React.FC<{
   const [readyFile, setReadyFile] = useState<ReadyFile | null>(null);
   const [openPlayer, setOpenPlayer] = useState(false);
 
+  const [cookies, setCookies] = useState(() => {
+    try {
+      return localStorage.getItem(cookieKey) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [showCookieBox, setShowCookieBox] = useState(false);
+  const [cookieHint, setCookieHint] = useState(false);
+
   const activeJobRef = useRef('');
   const unsubRef = useRef<(() => void) | null>(null);
 
@@ -60,6 +71,16 @@ export const PlatformScreen: React.FC<{
       unsubRef.current?.();
     };
   }, []);
+
+  const saveCookies = (next: string) => {
+    setCookies(next);
+    try {
+      if (next.trim()) localStorage.setItem(cookieKey, next);
+      else localStorage.removeItem(cookieKey);
+    } catch {
+      // ignore storage failure
+    }
+  };
 
   const updateEngine = async () => {
     if (working) return;
@@ -97,6 +118,7 @@ export const PlatformScreen: React.FC<{
     setWorking(true);
     setReadyFile(null);
     setOpenPlayer(false);
+    setCookieHint(false);
     setProgress({ mode: 'indeterminate', value: 0 });
     setTone('info');
     setStatusMsg('در حال بررسی لینک…');
@@ -110,6 +132,7 @@ export const PlatformScreen: React.FC<{
           height,
           hosts: cfg.hosts,
           wrongLinkMessage: cfg.wrongLinkMessage,
+          cookies: cookies.trim() || undefined,
         }),
       });
       const data = (await resp.json()) as { jobId?: string; error?: string };
@@ -158,6 +181,9 @@ export const PlatformScreen: React.FC<{
           const msg = ev.message || 'خطای ناشناخته';
           setTone(msg === 'دانلود لغو شد.' ? 'info' : 'bad');
           setStatusMsg(msg);
+          if (ev.needsCookies) {
+            setCookieHint(true);
+          }
           activeJobRef.current = '';
           setWorking(false);
         }
@@ -226,6 +252,56 @@ export const PlatformScreen: React.FC<{
       <div className="mt-4">
         <StatusView progress={progress} colors={cfg.colors} tone={tone} message={statusMsg} />
       </div>
+
+      {(cookieHint || cookies.trim() || showCookieBox) && (
+        <div className="mt-3">
+          <button
+            type="button"
+            onClick={() => setShowCookieBox((v) => !v)}
+            className="cursor-pointer text-xs underline-offset-4 hover:underline"
+            style={{ color: cookies.trim() ? Pal.GREEN : cfg.accent }}
+          >
+            {showCookieBox
+              ? 'بستن تنظیمات کوکی'
+              : cookies.trim()
+                ? 'کوکی مرورگر ذخیره شده است (ویرایش / حذف)'
+                : 'وارد کردن کوکی مرورگر (cookies.txt) برای رفع محدودیت ضدربات / ورود'}
+          </button>
+
+          {showCookieBox && (
+            <div
+              className="mt-2 rounded-2xl border p-3"
+              style={{ backgroundColor: Pal.SURFACE, borderColor: Pal.STROKE }}
+            >
+              <p className="text-[11px] leading-relaxed" style={{ color: Pal.MUTED }}>
+                اگر سایت روی سرور ابر خطای ضدربات یا ورود به حساب داد، متن فایل Netscape cookies.txt
+                مرورگر را اینجا بچسبانید (فقط روی مرورگر شما ذخیره می‌شود):
+              </p>
+              <textarea
+                dir="ltr"
+                rows={4}
+                value={cookies}
+                onChange={(e) => saveCookies(e.target.value)}
+                placeholder="# Netscape HTTP Cookie File"
+                className="mt-2 w-full rounded-xl border bg-[#0A0919] p-2.5 text-left font-mono text-[11px] text-[#F5F3FF] placeholder-[#6F6B9E] outline-none"
+                style={{ borderColor: Pal.STROKE }}
+              />
+              {cookies.trim() && (
+                <div className="mt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => saveCookies('')}
+                    className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px]"
+                    style={{ backgroundColor: Pal.SURFACE2, color: Pal.DANGER }}
+                  >
+                    حذف کوکی
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {readyFile && (
         <div className="mt-4">

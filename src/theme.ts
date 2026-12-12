@@ -44,6 +44,7 @@ export interface JobEvent {
   fileName?: string;
   mimeType?: string;
   note?: string;
+  needsCookies?: boolean;
 }
 
 export function subscribeJob(jobId: string, onEvent: (ev: JobEvent) => void): () => void {

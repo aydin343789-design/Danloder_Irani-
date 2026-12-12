@@ -2,7 +2,6 @@ import express from 'express';
 import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
 import {
   friendlyError,
   getOutputFile,
@@ -32,6 +31,7 @@ interface JobEvent {
   fileName?: string;
   mimeType?: string;
   note?: string;
+  needsCookies?: boolean;
 }
 
 interface ActiveJob {
@@ -241,6 +241,7 @@ async function startServer() {
     const hosts = Array.isArray(req.body?.hosts) ? (req.body.hosts as string[]) : [];
     const wrongLinkMessage =
       typeof req.body?.wrongLinkMessage === 'string' ? req.body.wrongLinkMessage : 'لینک نامعتبر است.';
+    const cookies = typeof req.body?.cookies === 'string' ? req.body.cookies : '';
 
     const url = withScheme(extractUrl(rawText));
     if (!rawText.trim() || (hosts.length > 0 && !hostMatches(hostOf(url), hosts))) {
@@ -259,7 +260,7 @@ async function startServer() {
         const target =
           isFb && (url.includes('/share/') || url.includes('fb.watch')) ? await resolveRedirect(url) : url;
 
-        const info = await fetchMediaInfo(target, job.controller.signal);
+        const info = await fetchMediaInfo(target, job.controller.signal, cookies);
         if (job.controller.signal.aborted) {
           throw new Error('دانلود لغو شد.');
         }
@@ -293,7 +294,8 @@ async function startServer() {
               });
             }
           },
-          job.controller.signal
+          job.controller.signal,
+          cookies
         );
 
         emitJob(job, {
@@ -307,7 +309,14 @@ async function startServer() {
         if (job.controller.signal.aborted || raw === 'دانلود لغو شد.') {
           emitJob(job, { type: 'error', message: 'دانلود لغو شد.' });
         } else {
-          emitJob(job, { type: 'error', message: friendlyError(raw) });
+          const low = raw.toLowerCase();
+          const needsCookies =
+            low.includes('not a bot') ||
+            low.includes('sign in to confirm') ||
+            low.includes('cookies') ||
+            low.includes('login') ||
+            low.includes('registered users');
+          emitJob(job, { type: 'error', message: friendlyError(raw), needsCookies });
         }
       }
     })();
@@ -384,6 +393,7 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -392,7 +402,11 @@ async function startServer() {
   } else {
     const distDir = path.resolve('dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

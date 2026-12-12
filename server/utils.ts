@@ -269,17 +269,27 @@ export function friendlyError(raw: string): string {
 
   if (m.includes('sign in to confirm') || m.includes('not a bot')) {
     text =
-      'یوتیوب این اتصال را ربات تشخیص داد (ضدربات). با VPN دیگر یا شبکهٔ دیگر امتحان کنید، یا چند دقیقه بعد دوباره بزنید.';
+      'یوتیوب آی‌پی سرور ابری را ربات تشخیص داد (در نسخهٔ وب، درخواست از سرور ارسال می‌شود نه گوشی شما). برای دانلود از یوتیوب در این نسخه، کوکی مرورگر را در بخش پایین وارد کنید.';
   } else if (m.includes('private video') || m.includes('video is private')) {
     text = 'این ویدیو خصوصی است و بدون ورود به حساب قابل دانلود نیست.';
-  } else if (m.includes('unsupported url')) {
-    text = 'این لینک پشتیبانی نمی‌شود. لینک مستقیم ویدیو یا ریل را وارد کنید.';
+  } else if (
+    m.includes('login') ||
+    m.includes('log in') ||
+    m.includes('registered users') ||
+    m.includes('cookies') ||
+    m.includes('rate-limit') ||
+    m.includes('restricted')
+  ) {
+    text = 'این محتوای فیسبوک/اینستاگرام عمومی نیست و ورود به حساب می‌خواهد (فقط ویدیوهای کاملاً عمومی بدون کوکی دانلود می‌شوند؛ یا کوکی مرورگر را وارد کنید).';
   } else if (
     m.includes('no video formats') ||
     m.includes('no video could be found') ||
-    m.includes('there is no video')
+    m.includes('there is no video') ||
+    m.includes('no video found')
   ) {
     text = 'در این لینک ویدیویی پیدا نشد (ممکن است پست فقط عکس/متن باشد یا نیاز به ورود به حساب داشته باشد).';
+  } else if (m.includes('unsupported url')) {
+    text = 'این لینک پشتیبانی نمی‌شود. لینک مستقیم ویدیو یا ریل را وارد کنید.';
   } else if (
     m.includes('video unavailable') ||
     m.includes('has been removed') ||
@@ -288,14 +298,6 @@ export function friendlyError(raw: string): string {
     text = 'این ویدیو در دسترس نیست (حذف شده یا محدودیت منطقه‌ای دارد).';
   } else if (m.includes('429') || m.includes('too many requests')) {
     text = 'درخواست‌ها زیاد بود؛ چند دقیقه صبر کنید و دوباره امتحان کنید.';
-  } else if (
-    m.includes('login') ||
-    m.includes('log in') ||
-    m.includes('cookies') ||
-    m.includes('rate-limit') ||
-    m.includes('restricted')
-  ) {
-    text = 'این محتوا ورود به حساب می‌خواهد؛ فقط پست‌های کاملاً عمومی قابل دانلود هستند.';
   } else if (
     m.includes('timed out') ||
     m.includes('urlopen error') ||
