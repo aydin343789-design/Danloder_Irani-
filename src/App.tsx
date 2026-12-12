@@ -68,6 +68,13 @@ export const App: React.FC = () => {
   const [sharedByTab, setSharedByTab] = useState<Record<number, string>>({});
 
   useEffect(() => {
+    window.__onNativeDownloadEvent = (payload: string) => {
+      window.dispatchEvent(new CustomEvent('suno-native-download', { detail: payload }));
+    };
+    return () => { window.__onNativeDownloadEvent = undefined; };
+  }, []);
+
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const sharedText = params.get('url') || params.get('text');
     if (!sharedText) return;
