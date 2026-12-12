@@ -23,6 +23,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install web dependencies
+        run: npm install --no-audit --no-fund
+      - name: Type-check web app
+        run: npm run lint
+      - name: Build web app
+        run: npm run build
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
