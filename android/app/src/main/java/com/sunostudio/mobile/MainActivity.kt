@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
     private val worker = Executors.newSingleThreadExecutor()
     @Volatile private var activeProcess = ""
+    @Volatile private var activeFfmpegProcess: Process? = null
     private var pendingFileChooser: ValueCallback<Array<Uri>>? = null
     private val fileChooserRequest = 4412
 
@@ -188,19 +189,26 @@ class MainActivity : Activity() {
                     input.writeBytes(bytes)
                     val outputDir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "native-output")
                     if (!outputDir.exists()) outputDir.mkdirs()
-                    val before = outputDir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
-                    val request = YoutubeDLRequest(input.absolutePath)
-                    request.addOption("--no-warnings")
-                    request.addOption("--no-playlist")
-                    request.addOption("-x")
-                    request.addOption("--audio-format", "mp3")
-                    request.addOption("--audio-quality", "${bitrate}K")
-                    request.addOption("-o", File(outputDir, "%(title).150B.%(ext)s").absolutePath)
-                    YoutubeDL.getInstance().execute(request, processId, false) { pct, eta, line ->
-                        sendEvent("progress", progress = (pct / 100f).toDouble(), message = line.ifBlank { "در حال تبدیل به MP3…" })
+                    val output = File(outputDir, safeName.substringBeforeLast('.', safeName) + ".mp3")
+                    val ffmpegBin = File(applicationInfo.nativeLibraryDir, "libffmpeg.so")
+                    if (!ffmpegBin.exists()) throw IllegalStateException("موتور FFmpeg در APK پیدا نشد.")
+                    val command = listOf(
+                        ffmpegBin.absolutePath, "-y", "-i", input.absolutePath,
+                        "-vn", "-codec:a", "libmp3lame", "-b:a", "${bitrate}k",
+                        "-threads", "2", output.absolutePath
+                    )
+                    val process = ProcessBuilder(command).redirectErrorStream(true).start()
+                    activeFfmpegProcess = process
+                    process.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            if (line.isNotBlank()) sendEvent("progress", progress = -1.0, message = "در حال تبدیل محلی به MP3…")
+                        }
                     }
-                    val output = outputDir.listFiles()?.filter { it.isFile && it.name !in before && it.extension.equals("mp3", true) }?.maxByOrNull { it.lastModified() }
-                        ?: throw IllegalStateException("فایل MP3 خروجی پیدا نشد.")
+                    val exitCode = process.waitFor()
+                    activeFfmpegProcess = null
+                    if (exitCode != 0 || !output.exists() || output.length() == 0L) {
+                        throw IllegalStateException("FFmpeg نتوانست فایل را به MP3 تبدیل کند.")
+                    }
                     val savedName = copyToPublicDownloads(output)
                     sendEvent("done", message = "تبدیل کامل شد؛ فایل در Download/Suno Studio ذخیره شد.", fileName = savedName)
                     input.delete()
@@ -214,6 +222,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun cancel() {
+            activeFfmpegProcess?.destroy()
             val id = activeProcess
             if (id.isNotEmpty()) runCatching { YoutubeDL.getInstance().destroyProcessById(id) }
         }
