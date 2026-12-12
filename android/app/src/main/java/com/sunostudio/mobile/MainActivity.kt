@@ -1,6 +1,7 @@
 package com.sunostudio.mobile
 
 import android.app.Activity
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -82,6 +83,15 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun startKeepAlive() {
+        val intent = Intent(this, DownloadKeepAliveService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+    }
+
+    private fun stopKeepAlive() {
+        stopService(Intent(this, DownloadKeepAliveService::class.java))
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         webView.saveState(outState)
         super.onSaveInstanceState(outState)
@@ -118,6 +128,7 @@ class MainActivity : Activity() {
             val processId = "suno-studio-${System.currentTimeMillis()}"
             activeProcess = processId
             sendEvent("progress", progress = -1.0, message = "در حال آماده‌سازی موتور داخل گوشی…")
+            startKeepAlive()
             worker.execute {
                 try {
                     val outputDir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "native-output")
@@ -151,6 +162,7 @@ class MainActivity : Activity() {
                     sendEvent("error", message = e.message ?: "دانلود ناموفق بود.")
                 } finally {
                     activeProcess = ""
+                    stopKeepAlive()
                 }
             }
         }
@@ -167,6 +179,7 @@ class MainActivity : Activity() {
             }
             val processId = "suno-studio-convert-${System.currentTimeMillis()}"
             activeProcess = processId
+            startKeepAlive()
             worker.execute {
                 try {
                     val bytes = Base64.decode(data, Base64.DEFAULT)
@@ -183,7 +196,7 @@ class MainActivity : Activity() {
                     request.addOption("--audio-format", "mp3")
                     request.addOption("--audio-quality", "${bitrate}K")
                     request.addOption("-o", File(outputDir, "%(title).150B.%(ext)s").absolutePath)
-                    YoutubeDL.getInstance().execute(request, processId) { pct, eta, line ->
+                    YoutubeDL.getInstance().execute(request, processId, false) { pct, eta, line ->
                         sendEvent("progress", progress = (pct / 100f).toDouble(), message = line.ifBlank { "در حال تبدیل به MP3…" })
                     }
                     val output = outputDir.listFiles()?.filter { it.isFile && it.name !in before && it.extension.equals("mp3", true) }?.maxByOrNull { it.lastModified() }
