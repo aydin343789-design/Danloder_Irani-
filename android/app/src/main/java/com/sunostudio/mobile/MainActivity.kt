@@ -138,7 +138,7 @@ class MainActivity : Activity() {
                         request.addOption("--merge-output-format", "mp4")
                     }
                     request.addOption("-o", File(outputDir, "%(title).150B.%(ext)s").absolutePath)
-                    YoutubeDL.getInstance().execute(request, processId) { pct, eta, line ->
+                    YoutubeDL.getInstance().execute(request, processId, false) { pct, eta, line ->
                         sendEvent("progress", progress = (pct / 100f).toDouble(), message = line.ifBlank { "در حال دانلود… (زمان باقی‌مانده: ${eta} ثانیه)" })
                     }
                     val output = outputDir.listFiles()
