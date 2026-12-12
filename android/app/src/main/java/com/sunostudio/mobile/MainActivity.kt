@@ -6,9 +6,13 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.ValueCallback
+import android.net.Uri
+import android.content.Intent
+import android.util.Base64
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.yausername.youtubedl_android.FFmpeg
+import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.YoutubeDLException
@@ -17,12 +21,13 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.OutputStream
 import java.util.concurrent.Executors
-import kotlin.jvm.functions.Function3
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private val worker = Executors.newSingleThreadExecutor()
     @Volatile private var activeProcess = ""
+    private var pendingFileChooser: ValueCallback<Array<Uri>>? = null
+    private val fileChooserRequest = 4412
 
     // The Android wrapper hosts the existing web UI; media extraction runs on-device.
     private val appUrl = "https://suno-studio-2.ai.studio"
@@ -33,7 +38,28 @@ class MainActivity : Activity() {
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
-        webView.webChromeClient = WebChromeClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                view: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                pendingFileChooser?.onReceiveValue(null)
+                pendingFileChooser = filePathCallback
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                return try {
+                    startActivityForResult(intent, fileChooserRequest)
+                    true
+                } catch (_: Exception) {
+                    pendingFileChooser?.onReceiveValue(null)
+                    pendingFileChooser = null
+                    false
+                }
+            }
+        }
         webView.webViewClient = WebViewClient()
         webView.addJavascriptInterface(AndroidBridge(), "AndroidDownloader")
         setContentView(webView)
@@ -44,6 +70,16 @@ class MainActivity : Activity() {
             sendEvent("error", message = "راه‌اندازی موتور دانلود ناموفق بود: ${e.message ?: "خطای ناشناخته"}")
         }
         if (savedInstanceState == null) webView.loadUrl(appUrl) else webView.restoreState(savedInstanceState)
+    }
+
+    @Deprecated("Deprecated in Android")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == fileChooserRequest) {
+            val result = if (resultCode == RESULT_OK && data?.data != null) arrayOf(data.data!!) else null
+            pendingFileChooser?.onReceiveValue(result)
+            pendingFileChooser = null
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -102,11 +138,9 @@ class MainActivity : Activity() {
                         request.addOption("--merge-output-format", "mp4")
                     }
                     request.addOption("-o", File(outputDir, "%(title).150B.%(ext)s").absolutePath)
-                    val callback = Function3<Float, Long, String, Unit> { pct, eta, line ->
-                        sendEvent("progress", progress = (pct / 100f).toDouble(), message = line.ifBlank { "در حال دانلود…" })
-                        Unit
+                    YoutubeDL.getInstance().execute(request, processId) { pct, eta, line ->
+                        sendEvent("progress", progress = (pct / 100f).toDouble(), message = line.ifBlank { "در حال دانلود… (زمان باقی‌مانده: ${eta} ثانیه)" })
                     }
-                    YoutubeDL.getInstance().execute(request, processId, callback)
                     val output = outputDir.listFiles()
                         ?.filter { it.isFile && it.name !in before }
                         ?.maxByOrNull { it.lastModified() }
@@ -115,6 +149,50 @@ class MainActivity : Activity() {
                     sendEvent("done", message = "دانلود کامل شد؛ فایل در پوشهٔ Download/Suno Studio ذخیره شد.", fileName = savedName)
                 } catch (e: Exception) {
                     sendEvent("error", message = e.message ?: "دانلود ناموفق بود.")
+                } finally {
+                    activeProcess = ""
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun convertBase64(data: String, originalName: String, bitrate: Int) {
+            if (activeProcess.isNotEmpty()) {
+                sendEvent("error", message = "یک عملیات دیگر در حال اجراست.")
+                return
+            }
+            if (data.length > 120_000_000) {
+                sendEvent("error", message = "حجم فایل برای تبدیل داخل گوشی بیش از حد مجاز است (حدود ۸۵ مگابایت).")
+                return
+            }
+            val processId = "suno-studio-convert-${System.currentTimeMillis()}"
+            activeProcess = processId
+            worker.execute {
+                try {
+                    val bytes = Base64.decode(data, Base64.DEFAULT)
+                    val safeName = originalName.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "input_media" }
+                    val input = File(cacheDir, "${processId}_${safeName}")
+                    input.writeBytes(bytes)
+                    val outputDir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "native-output")
+                    if (!outputDir.exists()) outputDir.mkdirs()
+                    val before = outputDir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
+                    val request = YoutubeDLRequest(input.absolutePath)
+                    request.addOption("--no-warnings")
+                    request.addOption("--no-playlist")
+                    request.addOption("-x")
+                    request.addOption("--audio-format", "mp3")
+                    request.addOption("--audio-quality", "${bitrate}K")
+                    request.addOption("-o", File(outputDir, "%(title).150B.%(ext)s").absolutePath)
+                    YoutubeDL.getInstance().execute(request, processId) { pct, eta, line ->
+                        sendEvent("progress", progress = (pct / 100f).toDouble(), message = line.ifBlank { "در حال تبدیل به MP3…" })
+                    }
+                    val output = outputDir.listFiles()?.filter { it.isFile && it.name !in before && it.extension.equals("mp3", true) }?.maxByOrNull { it.lastModified() }
+                        ?: throw IllegalStateException("فایل MP3 خروجی پیدا نشد.")
+                    val savedName = copyToPublicDownloads(output)
+                    sendEvent("done", message = "تبدیل کامل شد؛ فایل در Download/Suno Studio ذخیره شد.", fileName = savedName)
+                    input.delete()
+                } catch (e: Exception) {
+                    sendEvent("error", message = e.message ?: "تبدیل MP3 ناموفق بود.")
                 } finally {
                     activeProcess = ""
                 }
